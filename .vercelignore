@@ -1,0 +1,12 @@
+docs/
+tests/
+scripts/
+database/
+.git/
+.vercel/
+*.zip
+*.log
+.env*
+config/*local*
+ABRIR-LEEME.txt
+README.md

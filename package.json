@@ -1,0 +1,5 @@
+{
+  "name": "cococho-php",
+  "private": true,
+  "engines": { "node": "22.x" }
+}

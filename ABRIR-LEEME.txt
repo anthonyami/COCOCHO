@@ -1,0 +1,20 @@
+COCOCHÓ - INSTALACIÓN RÁPIDA EN XAMPP
+
+1. Copia la carpeta cococho dentro de C:\xampp\htdocs\
+2. En XAMPP inicia Apache y MySQL.
+3. Abre http://localhost/phpmyadmin e importa database\install.sql
+4. Selecciona la base cococho e importa database\demo.sql
+5. Abre http://localhost/cococho/public/
+
+Administrador: admin@cococho.demo
+Contraseña: CocochoDemo2026!
+
+Operador: operador@cococho.demo
+Contraseña: OperadorDemo2026!
+
+Los datos y contraseñas son de ejemplo. Cambia las contraseñas antes de registrar datos reales.
+Si MySQL usa otra contraseña o puerto, edita config\config.php
+Consulta README.md para la guía completa y docs\PRUEBAS.md para las pruebas realizadas.
+
+Requisitos: PHP 8.2 con PDO MySQL y MySQL/MariaDB (XAMPP).
+No necesitas Node, Composer ni Internet para utilizar el sistema instalado.

@@ -1,0 +1,55 @@
+<?php
+// Ejecutar SOLO contra una base de pruebas nueva que termine en _test.
+declare(strict_types=1);
+require dirname(__DIR__).'/app/bootstrap.php';
+Core\Security::start();
+$name=getenv('DB_NAME')?:'';
+if (!preg_match('/^[a-zA-Z0-9_]+_test$/D',$name)) exit("Defina DB_NAME con sufijo _test. Este script crea tablas y datos aislados.\n");
+$c=require dirname(__DIR__).'/config/config.php';
+$pdo=new PDO("mysql:host={$c['host']};port={$c['port']};charset=utf8mb4",$c['username'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$exists=$pdo->query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=".$pdo->quote($name))->fetchColumn();
+if($exists) exit("La base de pruebas ya existe. Use un nombre nuevo para evitar sobrescribir datos.\n");
+$sql=str_replace('cococho',$name,file_get_contents(dirname(__DIR__).'/database/install.sql'));
+$pdo->exec($sql);
+$db=Core\Database::connection(); $store=new Models\Store(); $inv=new Models\Inventory(); $sale=new Models\Sale();
+$results=[];
+function check(bool $ok,string $label): void { global $results; if(!$ok)throw new RuntimeException('FALLÓ: '.$label);$results[]='OK '.$label; }
+function rejected(callable $fn,string $label): void { try{$fn();}catch(DomainException $e){check(true,$label);return;}throw new RuntimeException('No se rechazó: '.$label); }
+$store->run("INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,'admin')",['Prueba','test@example.com',password_hash('PruebaSegura2026!',PASSWORD_DEFAULT)]);
+$store->run("INSERT INTO clients(name) VALUES(?)",['Cliente de pruebas']);
+$inv->save(['sku'=>'TEST-G','name'=>'Café de prueba','variety'=>'Geisha','price'=>'85.00','min_stock'=>'1.000','active'=>1]);
+$inv->save(['sku'=>'TEST-S','name'=>'Segundo café','variety'=>'Sarchi','price'=>'60.00','min_stock'=>'1.000','active'=>1]);
+$inv->move(['product_id'=>1,'type'=>'entrada','quantity'=>'2.000','reason'=>'Entrada prueba'],1);
+check($store->one('SELECT stock FROM products WHERE id=1')['stock']==='2.000','Entrada actualiza stock y conserva precisión');
+$inv->move(['product_id'=>1,'type'=>'salida','quantity'=>'0.125','reason'=>'Merma prueba'],1);
+check($store->one('SELECT stock FROM products WHERE id=1')['stock']==='1.875','Salida manual y fracción de kilogramo');
+rejected(fn()=>$inv->move(['product_id'=>1,'type'=>'salida','quantity'=>'3.000','reason'=>'Exceso'],1),'Salida sin existencias');
+$base=['client_id'=>1,'payment'=>'Yape','product_id'=>[1],'quantity'=>['0.250'],'price'=>['85.00'],'request_key'=>bin2hex(random_bytes(32))];
+$id=$sale->create($base,1);
+check($store->one('SELECT total FROM sales WHERE id=?',[$id])['total']==='21.25','Cálculo monetario exacto: 0.250 × 85.00 = 21.25');
+check($store->one('SELECT stock FROM products WHERE id=1')['stock']==='1.625','Venta descuenta stock');
+check($sale->create($base,1)===$id && count($store->all('SELECT * FROM sales'))===1,'Reenvío idempotente no duplica venta ni salida');
+$bad=$base; $bad['request_key']=bin2hex(random_bytes(32));$bad['product_id']=[1,2];$bad['quantity']=['0.100','1.000'];$bad['price']=['85.00','60.00'];
+rejected(fn()=>$sale->create($bad,1),'Venta múltiple revierte si un producto carece de stock');
+check($store->one('SELECT stock FROM products WHERE id=1')['stock']==='1.625' && count($store->all('SELECT * FROM sales'))===1,'Rollback conserva stock, cabecera y detalle');
+$bad['product_id']=[1,1];rejected(fn()=>$sale->create($bad,1),'Producto repetido');
+$bad=$base;$bad['request_key']=bin2hex(random_bytes(32));$bad['quantity']=['-1'];rejected(fn()=>$sale->create($bad,1),'Cantidad negativa');
+$bad['quantity']=['0.0001'];rejected(fn()=>$sale->create($bad,1),'Más de tres decimales en kilogramos');
+$bad['quantity']=['0.100'];$bad['payment']='Inválido';rejected(fn()=>$sale->create($bad,1),'Método de pago inválido');
+$bad['payment']='Yape';$bad['client_id']=9999;rejected(fn()=>$sale->create($bad,1),'Cliente inexistente');
+$store->run('UPDATE products SET active=0 WHERE id=1');$bad['client_id']=1;rejected(fn()=>$sale->create($bad,1),'Producto inactivo');
+$store->run('UPDATE products SET active=1 WHERE id=1');
+$bad['quantity']=['1.625'];$id2=$sale->create($bad,1);
+check($store->one('SELECT stock FROM products WHERE id=1')['stock']==='0.000','Venta del saldo exacto deja stock cero');
+$bad['request_key']=bin2hex(random_bytes(32));$bad['quantity']=['0.001'];rejected(fn()=>$sale->create($bad,1),'Stock cero impide otra venta');
+$m=$store->one('SELECT SUM(quantity) qty FROM inventory_movements WHERE product_id=1');check((float)$m['qty']===0.0,'Saldo coincide con la suma del kardex');
+$inv->save(['sku'=>'SQL-TEST','name'=>"Café ' OR 1=1 -- <script>",'variety'=>'Marsellesa','price'=>'50.00','min_stock'=>'0','active'=>1]);
+check(count($inv->products())===3,'Sentencias preparadas conservan texto sin ejecutar SQL');
+check(str_contains(e('<script>'),'&lt;script&gt;'),'Escapado de HTML');
+check(strlen(Core\Security::token())===64,'Token CSRF aleatorio');
+$auth=new Models\Auth();check(!$auth->login('test@example.com','incorrecta'),'Credencial incorrecta rechazada');
+check($auth->login('test@example.com','PruebaSegura2026!') && Core\Security::admin(),'Hash de contraseña y autenticación');
+for($i=0;$i<5;$i++)$auth->login('missing@example.com','wrong');
+rejected(fn()=>$auth->login('missing@example.com','wrong'),'Límite de intentos de inicio de sesión');
+foreach($results as $r)echo $r."\n";
+echo count($results)." pruebas completadas. Base aislada conservada: $name\n";
